@@ -1,31 +1,34 @@
 // ---------------------------------------------------------------------
-// File name   : testpattern.v   (CLEANED: grid pattern only)
+// File name   : testpattern.v
 // Based on    : Gowin/Caojie HDMI test pattern example
 //
-// What this file does:
-//   PART 1: count through the whole frame and make HS / VS / DE signals
-//   PART 2: count only the VISIBLE pixels -> (x, y) = (De_hcnt, De_vcnt)
-//   PART 3: decide the color of each pixel from (x, y)   <-- the grid
-//   PART 4: send the color out
+// Pipeline overview (N = 5 stages aligned to O_de = Pout_de_dn[4]):
+//   Stage 0 (Pout_de_dn[0]): Detect De_pos / Vs_pos edges
+//   Stage 1 (Pout_de_dn[1]): Track exact visible (De_hcnt, De_vcnt) & cell indices
+//   Stage 2 (Pout_de_dn[2]): Register grid borders & grid[cell_x][cell_y] lookup
+//   Stage 3 (Pout_de_dn[3]): Select 24-bit BGR pixel color (Net_grid)
+//   Stage 4 (Pout_de_dn[4]): Drive output register (Data_tmp) with O_de/O_hs/O_vs
 // ---------------------------------------------------------------------
 
-module testpattern (
-    input             I_pxl_clk,   //pixel clock (74.25 MHz)
-    input             I_rst_n,     //reset, active low
-    input      [ 2:0] I_mode,      //UNUSED for now (kept so video_top.v still compiles)
-    input      [ 7:0] I_single_r,  //UNUSED for now
-    input      [ 7:0] I_single_g,  //UNUSED for now
-    input      [ 7:0] I_single_b,  //UNUSED for now
-    input      [11:0] I_h_total,   //hor total time
-    input      [11:0] I_h_sync,    //hor sync time
-    input      [11:0] I_h_bporch,  //hor back porch
-    input      [11:0] I_h_res,     //hor resolution (visible)
-    input      [11:0] I_v_total,   //ver total time
-    input      [11:0] I_v_sync,    //ver sync time
-    input      [11:0] I_v_bporch,  //ver back porch
-    input      [11:0] I_v_res,     //ver resolution (visible)
-    input             I_hs_pol,    //HS polarity
-    input             I_vs_pol,    //VS polarity
+module testpattern #(
+    parameter [26:0] GEN_TICKS = 27'd74_249_999  // 1.0 s per generation at 74.25 MHz
+) (
+    input             I_pxl_clk,   // pixel clock (74.25 MHz)
+    input             I_rst_n,     // reset, active low
+    input      [ 2:0] I_mode,      // pattern/seed select (wired from I_key)
+    input      [ 7:0] I_single_r,  // unused
+    input      [ 7:0] I_single_g,  // unused
+    input      [ 7:0] I_single_b,  // unused
+    input      [11:0] I_h_total,   // horizontal total time
+    input      [11:0] I_h_sync,    // horizontal sync time
+    input      [11:0] I_h_bporch,  // horizontal back porch
+    input      [11:0] I_h_res,     // horizontal visible resolution (1280)
+    input      [11:0] I_v_total,   // vertical total time
+    input      [11:0] I_v_sync,    // vertical sync time
+    input      [11:0] I_v_bporch,  // vertical back porch
+    input      [11:0] I_v_res,     // vertical visible resolution (720)
+    input             I_hs_pol,    // HS polarity
+    input             I_vs_pol,    // VS polarity
     output            O_de,
     output reg        O_hs,
     output reg        O_vs,
@@ -34,74 +37,43 @@ module testpattern (
     output     [ 7:0] O_data_b
 );
 
+  // Colors in {B, G, R} order (24 bits)
+  localparam [23:0] WHITE = {8'd255, 8'd255, 8'd255};
+  localparam [23:0] RED = {8'd0, 8'd0, 8'd255};
+  localparam [23:0] BLACK = {8'd0, 8'd0, 8'd0};
+
+  localparam integer N = 5;
+
   //====================================================
-  // Colors, in {B,G,R} order (24 bits)
-  localparam WHITE = {8'd255, 8'd255, 8'd255};
-  localparam RED = {8'd0, 8'd0, 8'd255};
-  localparam BLACK = {8'd0, 8'd0, 8'd0};
+  // PART 1: Frame timing (whole frame including blanking)
+  reg  [ 11:0] V_cnt;
+  reg  [ 11:0] H_cnt;
 
-  localparam N = 5;  // delay the sync signals by N clocks
-
-  //====================================================
-  // Signals
-  reg  [ 11:0] V_cnt;  // line counter, whole frame (0..749)
-  reg  [ 11:0] H_cnt;  // pixel counter, whole line (0..1649)
-
-  wire         Pout_de_w;  // raw DE / HS / VS, before delay
+  wire         Pout_de_w;
   wire         Pout_hs_w;
   wire         Pout_vs_w;
 
-  reg  [N-1:0] Pout_de_dn;  // delayed copies (shift registers)
+  reg  [N-1:0] Pout_de_dn;
   reg  [N-1:0] Pout_hs_dn;
   reg  [N-1:0] Pout_vs_dn;
 
-  wire         De_pos;  // DE rising edge  = start of a visible line
-  wire         De_neg;  // DE falling edge = end of a visible line
-  wire         Vs_pos;  // VS rising edge  = start of a new frame
-
-  reg  [ 11:0] De_hcnt;  // x position, visible pixels only (0..1279)
-  reg  [ 11:0] De_vcnt;  // y position, visible lines only  (0..719)
-
-  reg          Net_h_trig;  // 1 when x is on a vertical line
-  reg          Net_v_trig;  // 1 when y is on a horizontal line
-  wire [  1:0] Net_pos;
-  reg  [ 23:0] Net_grid;  // color chosen for this pixel
-
-  reg  [ 23:0] Data_tmp  /*synthesis syn_keep=1*/;  // final output register
-  // GRID
-  reg          grid                                                         [0:15][0:15];
-  //====================================================
-  //PART 0: Populate the array
-  //Mapping colour function
-  function colour_pixel;
-    input reg [11:0] x;
-    input reg [11:0] y;
-    begin
-      colour_pixel = grid[(x/80)][y/45];
-    end
-  endfunction
-  // PART 1: frame timing (H_cnt / V_cnt count the WHOLE frame, margins included)
   always @(posedge I_pxl_clk or negedge I_rst_n) begin
     if (!I_rst_n) H_cnt <= 12'd0;
     else if (H_cnt >= (I_h_total - 1'b1)) H_cnt <= 12'd0;
-    else H_cnt <= H_cnt + 1'b1;
+    else H_cnt <= H_cnt + 12'd1;
   end
 
   always @(posedge I_pxl_clk or negedge I_rst_n) begin
     if (!I_rst_n) V_cnt <= 12'd0;
     else if ((V_cnt >= (I_v_total - 1'b1)) && (H_cnt >= (I_h_total - 1'b1))) V_cnt <= 12'd0;
-    else if (H_cnt >= (I_h_total - 1'b1)) V_cnt <= V_cnt + 1'b1;
-    else V_cnt <= V_cnt;
+    else if (H_cnt >= (I_h_total - 1'b1)) V_cnt <= V_cnt + 12'd1;
   end
 
-  // DE = 1 only inside the visible window; HS / VS = 0 only during their sync pulse
-  assign Pout_de_w = ((H_cnt >= (I_h_sync+I_h_bporch)) & (H_cnt <= (I_h_sync+I_h_bporch+I_h_res-1'b1))) &
-                   ((V_cnt >= (I_v_sync+I_v_bporch)) & (V_cnt <= (I_v_sync+I_v_bporch+I_v_res-1'b1)));
-  assign Pout_hs_w = ~((H_cnt >= 12'd0) & (H_cnt <= (I_h_sync - 1'b1)));
-  assign Pout_vs_w = ~((V_cnt >= 12'd0) & (V_cnt <= (I_v_sync - 1'b1)));
+  assign Pout_de_w = ((H_cnt >= (I_h_sync + I_h_bporch)) && (H_cnt <= (I_h_sync + I_h_bporch + I_h_res - 1'b1))) &&
+                     ((V_cnt >= (I_v_sync + I_v_bporch)) && (V_cnt <= (I_v_sync + I_v_bporch + I_v_res - 1'b1)));
+  assign Pout_hs_w = ~((H_cnt >= 12'd0) && (H_cnt <= (I_h_sync - 1'b1)));
+  assign Pout_vs_w = ~((V_cnt >= 12'd0) && (V_cnt <= (I_v_sync - 1'b1)));
 
-  // Delay line: the color takes a few clocks to compute, so HS/VS/DE are
-  // delayed to stay lined up with it.
   always @(posedge I_pxl_clk or negedge I_rst_n) begin
     if (!I_rst_n) begin
       Pout_de_dn <= {N{1'b0}};
@@ -127,94 +99,134 @@ module testpattern (
   end
 
   //====================================================
-  // PART 2: visible-pixel position (x, y)
-  assign De_pos = !Pout_de_dn[1] & Pout_de_dn[0];
-  assign De_neg = Pout_de_dn[1] && !Pout_de_dn[0];
-  assign Vs_pos = !Pout_vs_dn[1] && Pout_vs_dn[0];
+  // PART 2: Visible pixel & cell coordinates (valid during Pout_de_dn[1])
+  wire        De_pos = !Pout_de_dn[1] && Pout_de_dn[0];
+  wire        De_neg = Pout_de_dn[1] && !Pout_de_dn[0];
+  wire        Vs_pos = !Pout_vs_dn[1] && Pout_vs_dn[0];
 
-  // x: restart at 0 when DE rises, count while DE is high
+  reg  [11:0] De_hcnt;  // 0..1279
+  reg  [11:0] De_vcnt;  // 0..719
+  reg  [ 6:0] sub_x;  // 0..79 (80 px per cell)
+  reg  [ 5:0] sub_y;  // 0..44 (45 px per cell)
+  reg  [ 3:0] cell_x;  // 0..15
+  reg  [ 3:0] cell_y;  // 0..15
+
   always @(posedge I_pxl_clk or negedge I_rst_n) begin
-    if (!I_rst_n) De_hcnt <= 12'd0;
-    else if (De_pos == 1'b1) De_hcnt <= 12'd0;
-    else if (Pout_de_dn[1] == 1'b1) De_hcnt <= De_hcnt + 1'b1;
-    else De_hcnt <= De_hcnt;
+    if (!I_rst_n) begin
+      De_hcnt <= 12'd0;
+      sub_x   <= 7'd0;
+      cell_x  <= 4'd0;
+    end else if (De_pos) begin
+      De_hcnt <= 12'd0;
+      sub_x   <= 7'd0;
+      cell_x  <= 4'd0;
+    end else if (Pout_de_dn[1]) begin
+      De_hcnt <= De_hcnt + 12'd1;
+      if (sub_x == 7'd79) begin
+        sub_x  <= 7'd0;
+        cell_x <= cell_x + 4'd1;
+      end else begin
+        sub_x <= sub_x + 7'd1;
+      end
+    end
   end
 
-  // y: restart at 0 on a new frame, add 1 at the end of each visible line
   always @(posedge I_pxl_clk or negedge I_rst_n) begin
-    if (!I_rst_n) De_vcnt <= 12'd0;
-    else if (Vs_pos == 1'b1) De_vcnt <= 12'd0;
-    else if (De_neg == 1'b1) De_vcnt <= De_vcnt + 1'b1;
-    else De_vcnt <= De_vcnt;
+    if (!I_rst_n) begin
+      De_vcnt <= 12'd0;
+      sub_y   <= 6'd0;
+      cell_y  <= 4'd0;
+    end else if (Vs_pos) begin
+      De_vcnt <= 12'd0;
+      sub_y   <= 6'd0;
+      cell_y  <= 4'd0;
+    end else if (De_neg) begin
+      De_vcnt <= De_vcnt + 12'd1;
+      if (sub_y == 6'd44) begin
+        sub_y  <= 6'd0;
+        cell_y <= cell_y + 4'd1;
+      end else begin
+        sub_y <= sub_y + 6'd1;
+      end
+    end
   end
 
   //====================================================
-  // PART 3: the grid
-  // Vertical line every 80 pixels (plus the right edge)
+  // PART 3: Grid rendering (Stage 2 lookup -> Stage 3 color)
+  reg        grid                               [0:15][0:15];
+  reg        Net_h_trig;
+  reg        Net_v_trig;
+  reg        cell_alive;
+  reg [23:0] Net_grid;
+  reg [23:0] Data_tmp  /*synthesis syn_keep=1*/;
+
+  // Stage 2: Sample border flags and cell state using Stage 1 coordinates
   always @(posedge I_pxl_clk or negedge I_rst_n) begin
-    if (!I_rst_n) Net_h_trig <= 1'b0;
-    else if (((De_hcnt % 80 == 12'd0) || (De_hcnt == (I_h_res - 1'b1))) && (Pout_de_dn[1] == 1'b1))
-      Net_h_trig <= 1'b1;
-    else Net_h_trig <= 1'b0;
+    if (!I_rst_n) begin
+      Net_h_trig <= 1'b0;
+      Net_v_trig <= 1'b0;
+      cell_alive <= 1'b0;
+    end else if (Pout_de_dn[1]) begin
+      Net_h_trig <= (sub_x == 7'd0) || (De_hcnt == (I_h_res - 1'b1));
+      Net_v_trig <= (sub_y == 6'd0) || (De_vcnt == (I_v_res - 1'b1));
+      cell_alive <= grid[cell_x][cell_y];
+    end else begin
+      Net_h_trig <= 1'b0;
+      Net_v_trig <= 1'b0;
+      cell_alive <= 1'b0;
+    end
   end
 
-  // Horizontal line every 45 pixels (plus the bottom edge)
+  // Stage 3: Mux final pixel color aligned with Pout_de_dn[2]
   always @(posedge I_pxl_clk or negedge I_rst_n) begin
-    if (!I_rst_n) Net_v_trig <= 1'b0;
-    else if (((De_vcnt % 45 == 12'd0) || (De_vcnt == (I_v_res - 1'b1))) && (Pout_de_dn[1] == 1'b1))
-      Net_v_trig <= 1'b1;
-    else Net_v_trig <= 1'b0;
+    if (!I_rst_n) Net_grid <= BLACK;
+    else if (Pout_de_dn[2]) begin
+      if (Net_h_trig || Net_v_trig) Net_grid <= RED;
+      else Net_grid <= cell_alive ? WHITE : BLACK;
+    end else begin
+      Net_grid <= BLACK;
+    end
   end
 
-  assign Net_pos = {Net_v_trig, Net_h_trig};
+  //====================================================
+  // PART 4: Toroidal 16x16 Game of Life state update
+  reg [26:0] clk_count;
 
-  // Pick the color: cell interior (00) or a line (anything else)
-  always @(posedge I_pxl_clk or negedge I_rst_n) begin
-    if (!I_rst_n) Net_grid <= 24'd0;
-    else if (Pout_de_dn[2] == 1'b1)
-      case (Net_pos)
-        2'b00:   Net_grid <= (colour_pixel((De_hcnt - 1), De_vcnt) == 1'b0) ? BLACK : WHITE;
-        2'b01:   Net_grid <= RED;  // on a vertical line
-        2'b10:   Net_grid <= RED;  // on a horizontal line
-        2'b11:   Net_grid <= RED;  // on both
-        default: Net_grid <= BLACK;
-      endcase
-    else Net_grid <= BLACK;  // outside the visible area
-  end
-  // UPDATE logic
-  integer sum = 0;
-  reg [26:0] clk_count = 27'd0;
-  integer x_pos, y_pos;
-  reg [3:0] xm, xp, ym, yp;
-  reg finished = 1'b0;
-  always @(posedge I_pxl_clk or negedge I_rst_n) begin
+  always @(posedge I_pxl_clk or negedge I_rst_n) begin : update_block
+    integer x_pos, y_pos, sum;
+    reg [3:0] xm, xp, ym, yp;
+
     if (!I_rst_n) begin
       clk_count <= 27'd0;
       for (x_pos = 0; x_pos < 16; x_pos = x_pos + 1)
       for (y_pos = 0; y_pos < 16; y_pos = y_pos + 1)
       grid[x_pos][y_pos] <= (((x_pos * 5 + y_pos * 11) % 7) < 3);
     end else begin
-      clk_count <= clk_count + 27'd1;
-      if (clk_count == 27'd74_249_999) begin
+      if (clk_count == GEN_TICKS) begin
         for (x_pos = 0; x_pos < 16; x_pos = x_pos + 1) begin
           for (y_pos = 0; y_pos < 16; y_pos = y_pos + 1) begin
-            xm = x_pos - 4'd1;
-            xp = x_pos + 4'd1;
-            ym = y_pos - 4'd1;
-            yp = y_pos + 4'd1;
-            sum = grid[xm][ym] + grid[xm][y_pos] + grid[xm][yp] + grid[x_pos][ym] + grid[x_pos][yp] + grid[xp][ym] + grid[xp][y_pos] + grid[xp][yp];
-            if (grid[x_pos][y_pos] == 1) grid[x_pos][y_pos] <= (sum == 2 || sum == 3) ? 1 : 0;
-            else grid[x_pos][y_pos] <= (sum == 3) ? 1 : 0;
+            xm = x_pos[3:0] - 4'd1;
+            xp = x_pos[3:0] + 4'd1;
+            ym = y_pos[3:0] - 4'd1;
+            yp = y_pos[3:0] + 4'd1;
+            sum = grid[xm][ym] + grid[xm][y_pos] + grid[xm][yp] +
+                  grid[x_pos][ym] + grid[x_pos][yp] +
+                  grid[xp][ym] + grid[xp][y_pos] + grid[xp][yp];
+            if (grid[x_pos][y_pos]) grid[x_pos][y_pos] <= (sum == 2 || sum == 3);
+            else grid[x_pos][y_pos] <= (sum == 3);
           end
         end
         clk_count <= 27'd0;
+      end else begin
+        clk_count <= clk_count + 27'd1;
       end
     end
   end
+
   //====================================================
-  // PART 4: output register
+  // PART 5: Output register (Stage 4, aligned with O_de = Pout_de_dn[4])
   always @(posedge I_pxl_clk or negedge I_rst_n) begin
-    if (!I_rst_n) Data_tmp <= 24'd0;
+    if (!I_rst_n) Data_tmp <= BLACK;
     else Data_tmp <= Net_grid;
   end
 
