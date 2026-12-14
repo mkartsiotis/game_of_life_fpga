@@ -1,0 +1,9 @@
+# Gowin EDA build outputs & user workspace state
+impl/
+*.gprj.user
+*/temp/
+
+# Icarus Verilog & GTKWave simulation outputs
+sim/*.out
+sim/*.vcd
+sim/*.lxt*
