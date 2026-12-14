@@ -4,8 +4,7 @@ A hardware implementation of Conway's Game of Life in Verilog on the Sipeed Tang
 
 ## Demo Video
 
-> **[Demo Video: `docs/demo.mp4`]** (Replace this link with your recording or GIF showing reset, intermediate generations, and the final stable blocks)
-
+> **[Demo Video: `docs/demo.mp4`]** 
 ## Architecture Diagram
 
 ```text
