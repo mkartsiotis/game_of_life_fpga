@@ -4,39 +4,29 @@ A hardware implementation of Conway's Game of Life in Verilog on the Sipeed Tang
 
 ## Demo Video
 https://github.com/user-attachments/assets/1557b518-d877-4037-8a6c-33fb377e40b1
-> [Demo Video: `docs/demo.mp4`]
 ## Architecture Diagram
+```mermaid
+flowchart TD
+    OSC["27 MHz Crystal"] --> PLL["TMDS_rPLL"]
+    PLL -- "371.25 MHz (serial_clk)" --> DIV["CLKDIV /5"]
+    PLL -- "371.25 MHz (serial_clk)" --> DVI["DVI_TX_Top"]
+    DIV -- "74.25 MHz (pix_clk)" --> FC
+    DIV -- "74.25 MHz (pix_clk)" --> DVI
 
-```text
-27 MHz Crystal
-      |
-      v
-[ TMDS_rPLL ] ---> 371.25 MHz (serial_clk) ------------------------+
-      |                                                            |
-      v                                                            |
-[ CLKDIV /5 ] ---> 74.25 MHz (pix_clk)                             |
-      |                                                            v
-      +---> [ testpattern.v ]                               [ DVI_TX_Top ]
-                 |                                                 |
-                 +---> [ Frame Counters ] ---> raw DE, HS, VS      |
-                 |            |                     |              |
-                 |            v                     v              |
-                 |     [ Stage 0..1 ]        [ 5-Bit Delay Line ]  |
-                 |     De_hcnt, De_vcnt      Pout_*_dn[4:0]        |
-                 |     cell_x, cell_y               |              |
-                 |            |                     |              |
-                 |            v                     |              |
-                 |     [ Stage 2: Grid Lookup ] <---+-- [ 16x16 Grid & 1 Hz Update ]
-                 |            |                     |   (8-neighbor parallel update)
-                 |            v                     |              |
-                 |     [ Stage 3: Color Mux ]       |              |
-                 |            |                     |              |
-                 |            v                     v              |
-                 +---> [ Stage 4: Output Reg ] ---> O_data_r/g/b   |
-                                                    O_de/O_hs/O_vs +---> HDMI Pins (1280x720)
+    subgraph TP ["testpattern.v"]
+        FC["Frame Counters"] --> S01["Stage 0..1: De_hcnt, De_vcnt, cell_x, cell_y"]
+        FC -- "raw DE, HS, VS" --> DL["5-Bit Delay Line (Pout_*_dn[4:0])"]
+        S01 --> S2["Stage 2: Grid Lookup"]
+        GRID["16x16 Grid & 1 Hz Update<br/>(8-neighbor parallel update)"] --> S2
+        S2 --> S3["Stage 3: Color Mux"]
+        S3 --> S4["Stage 4: Output Reg"]
+        DL --> S4
+    end
+
+    S4 -- "O_data_r/g/b, O_de/O_hs/O_vs" --> DVI
+    DVI --> HDMI["HDMI Pins (1280x720)"]
 
 ```
-
 ## Following the Diagram
 
 1. **Clock Generation (`video_top.v`):** The 27 MHz crystal feeds `TMDS_rPLL` to generate the 371.25 MHz `serial_clk`. `CLKDIV` divides `serial_clk` by 5 to create the 74.25 MHz `pix_clk` required for 1280x720 video at 60 Hz.
