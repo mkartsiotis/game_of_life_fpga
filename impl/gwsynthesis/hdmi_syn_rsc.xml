@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Module name="video_top" Register="25" Lut="52" T_Register="482(25)" T_Alu="69(0)" T_Lut="3038(52)">
+ <SubModule name="testpattern_inst" Register="373" Lut="2741" T_Register="373(373)" T_Lut="2741(2741)"/>
+ <SubModule name="u_tmds_rpll"/>
+ <SubModule name="DVI_TX_Top_inst" Register="73" Alu="69" Lut="229" T_Register="73(73)" T_Alu="69(69)" T_Lut="229(229)"/>
+ <SubModule name="key_led_ctrl_inst" Register="11" Lut="16" T_Register="11(11)" T_Lut="16(16)"/>
+</Module>

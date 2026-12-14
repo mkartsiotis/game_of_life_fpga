@@ -1,0 +1,54 @@
+[
+    {
+        "InstFile": "/home/michael/Future/game_of_life_fpga/src/video_top.v",
+        "InstLine": 24,
+        "InstName": "video_top",
+        "ModuleFile": "/home/michael/Future/game_of_life_fpga/src/video_top.v",
+        "ModuleLine": 24,
+        "ModuleName": "video_top",
+        "SubInsts": [
+            {
+                "InstFile": "/home/michael/Future/game_of_life_fpga/src/video_top.v",
+                "InstLine": 106,
+                "InstName": "testpattern_inst",
+                "ModuleFile": "/home/michael/Future/game_of_life_fpga/src/testpattern.v",
+                "ModuleLine": 12,
+                "ModuleName": "testpattern"
+            },
+            {
+                "InstFile": "/home/michael/Future/game_of_life_fpga/src/video_top.v",
+                "InstLine": 147,
+                "InstName": "u_tmds_rpll",
+                "ModuleFile": "/home/michael/Future/game_of_life_fpga/src/gowin_rpll/TMDS_rPLL.v",
+                "ModuleLine": 9,
+                "ModuleName": "TMDS_rPLL"
+            },
+            {
+                "InstFile": "/home/michael/Future/game_of_life_fpga/src/video_top.v",
+                "InstLine": 164,
+                "InstName": "DVI_TX_Top_inst",
+                "ModuleFile": "/home/michael/Future/game_of_life_fpga/src/dvi_tx/dvi_tx.v",
+                "ModuleLine": 1072,
+                "ModuleName": "DVI_TX_Top",
+                "SubInsts": [
+                    {
+                        "InstFile": "/home/michael/Future/game_of_life_fpga/src/dvi_tx/dvi_tx.v",
+                        "InstLine": 1103,
+                        "InstName": "rgb2dvi_inst",
+                        "ModuleFile": "/home/michael/Future/game_of_life_fpga/src/dvi_tx/dvi_tx.v",
+                        "ModuleLine": 10,
+                        "ModuleName": "~rgb2dvi.DVI_TX_Top"
+                    }
+                ]
+            },
+            {
+                "InstFile": "/home/michael/Future/game_of_life_fpga/src/video_top.v",
+                "InstLine": 181,
+                "InstName": "key_led_ctrl_inst",
+                "ModuleFile": "/home/michael/Future/game_of_life_fpga/src/key_led_ctrl.v",
+                "ModuleLine": 1,
+                "ModuleName": "key_led_ctrl"
+            }
+        ]
+    }
+]
