@@ -1,4 +1,3 @@
-```markdown
 # FPGA Game of Life (720p HDMI Demo)
 
 A hardware implementation of Conway's Game of Life in Verilog on the Sipeed Tang Nano 20K (Gowin GW2AR-18C) with direct 720p60 HDMI output. This is a "Hello World" FPGA demo project built to practice video timing, multi-stage pixel pipelines, parallel grid updates, and self-checking simulation.
@@ -92,6 +91,3 @@ Run the simulation:
 
 This demo is the first step toward building a Partial Differential Equation (PDE) solver on the FPGA for heat transfer and electromagnetic field problems. Both designs share the same hardware structure: a 2D spatial grid where each node updates iteratively from its neighbors under fixed initial and boundary conditions. The next version will replace the 1-bit cell state in `grid` with fixed-point field values and arithmetic stencil updates mapped to FPGA DSP multipliers and Block RAM.
 
-```
-
-```
